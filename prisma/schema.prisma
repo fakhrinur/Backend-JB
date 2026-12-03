@@ -1,0 +1,307 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+enum Role {
+  ADMIN
+  USER
+}
+
+enum PricingMode {
+  MANUAL
+  AUTOMATIC
+}
+
+enum OrderStatus {
+  PENDING_PAYMENT
+  PAID
+  PROCESSING
+  COMPLETED
+  FAILED
+  CANCELLED
+  REFUNDED
+}
+
+enum DeliveryStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  CANCELLED
+}
+
+enum PaymentStatus {
+  PENDING
+  SUCCESS
+  FAILED
+  EXPIRED
+  REFUNDED
+}
+
+enum PaymentProvider {
+  MIDTRANS
+  WALLET
+}
+
+enum WalletTxType {
+  TOPUP
+  PURCHASE
+  REFUND
+  ADJUSTMENT
+}
+
+enum TopupStatus {
+  PENDING
+  SUCCESS
+  FAILED
+  EXPIRED
+}
+
+enum TokenType {
+  EMAIL_VERIFICATION
+  PASSWORD_RESET
+}
+
+model User {
+  id             String                @id @default(uuid())
+  email          String                @unique
+  password       String
+  name           String
+  phone          String?
+  role           Role                  @default(USER)
+  isActive       Boolean               @default(true)
+  emailVerifiedAt DateTime?
+  createdAt      DateTime              @default(now())
+  updatedAt      DateTime              @updatedAt
+  wallet         Wallet?
+  orders         Order[]
+  topups         Topup[]
+  auditLogs      AuditLog[]
+  priceHistories ProductPriceHistory[]
+  review         Review?
+  tokens         UserToken[]
+  @@map("users")
+}
+
+model Category {
+  id               String    @id @default(uuid())
+  name             String
+  slug             String    @unique
+  label            String?
+  image            String?
+  description      String?
+  requiresServerId Boolean   @default(false)
+  isActive         Boolean   @default(true)
+  sortOrder        Int       @default(0)
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+  products         Product[]
+  orders           Order[]
+  @@map("categories")
+}
+
+model Product {
+  id            String                @id @default(uuid())
+  categoryId    String
+  category      Category              @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  name          String
+  nominal       String
+  sku           String?               @unique
+  price         BigInt
+  costPrice     BigInt?
+  marginPercent Int?
+  pricingMode   PricingMode           @default(MANUAL)
+  description   String?
+  isActive      Boolean               @default(true)
+  createdAt     DateTime              @default(now())
+  updatedAt     DateTime              @updatedAt
+  priceHistories ProductPriceHistory[]
+  orderItems    OrderItem[]
+
+  @@index([categoryId])
+  @@map("products")
+}
+
+model ProductPriceHistory {
+  id          String   @id @default(uuid())
+  productId   String
+  product     Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  oldPrice    BigInt?
+  newPrice    BigInt
+  changedById String?
+  changedBy   User?    @relation(fields: [changedById], references: [id], onDelete: SetNull)
+  reason      String?
+  createdAt   DateTime @default(now())
+
+  @@index([productId])
+  @@map("product_price_histories")
+}
+
+model Wallet {
+  id           String              @id @default(uuid())
+  userId       String              @unique
+  user         User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  balance      BigInt              @default(0)
+  createdAt    DateTime            @default(now())
+  updatedAt    DateTime            @updatedAt
+  transactions WalletTransaction[]
+  topups       Topup[]
+  @@map("wallets")
+}
+
+model WalletTransaction {
+  id            String        @id @default(uuid())
+  walletId      String
+  wallet        Wallet        @relation(fields: [walletId], references: [id], onDelete: Cascade)
+  type          WalletTxType
+  amount        BigInt
+  balanceBefore BigInt
+  balanceAfter  BigInt
+  referenceType String?
+  referenceId   String?
+  description   String?
+  createdAt     DateTime      @default(now())
+
+  @@index([walletId])
+  @@unique([referenceType, referenceId, type])
+  @@map("wallet_transactions")
+}
+
+model Order {
+  id             String         @id @default(uuid())
+  invoiceNumber  String         @unique
+  userId         String?
+  user           User?          @relation(fields: [userId], references: [id], onDelete: SetNull)
+  categoryId     String
+  category       Category       @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  status         OrderStatus    @default(PENDING_PAYMENT)
+  deliveryStatus DeliveryStatus @default(PENDING)
+  subtotal       BigInt
+  discount       BigInt         @default(0)
+  total          BigInt
+  contactEmail   String?
+  contactPhone   String?
+  gameUserId     String
+  gameServerId   String?
+  notes          String?
+  adminNotes     String?
+  paidAt         DateTime?
+  processedAt    DateTime?
+  completedAt    DateTime?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+  items          OrderItem[]
+  payments       Payment[]
+
+  @@index([userId])
+  @@index([status])
+  @@map("orders")
+}
+
+model OrderItem {
+  id             String   @id @default(uuid())
+  orderId        String
+  order          Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  productId      String?
+  product        Product? @relation(fields: [productId], references: [id], onDelete: SetNull)
+  productName    String
+  productNominal String
+  unitPrice      BigInt
+  quantity       Int      @default(1)
+  subtotal       BigInt
+  createdAt      DateTime @default(now())
+
+  @@index([orderId])
+  @@map("order_items")
+}
+
+model Payment {
+  id              String          @id @default(uuid())
+  orderId         String
+  order           Order           @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  provider        PaymentProvider @default(MIDTRANS)
+  providerRef     String          @unique
+  idempotencyKey  String          @unique
+  status          PaymentStatus   @default(PENDING)
+  method          String?
+  amount          BigInt
+  snapToken       String?
+  snapRedirectUrl String?
+  paidAt          DateTime?
+  rawPayload      Json?
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  @@index([orderId])
+  @@map("payments")
+}
+
+model Topup {
+  id              String      @id @default(uuid())
+  userId          String
+  user            User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  walletId        String
+  wallet          Wallet      @relation(fields: [walletId], references: [id], onDelete: Cascade)
+  reference       String      @unique
+  idempotencyKey  String      @unique
+  provider        String      @default("MIDTRANS")
+  amount          BigInt
+  status          TopupStatus @default(PENDING)
+  snapToken       String?
+  snapRedirectUrl String?
+  paidAt          DateTime?
+  rawPayload      Json?
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+
+  @@index([userId])
+  @@map("topups")
+}
+
+model AuditLog {
+  id        String   @id @default(uuid())
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  action    String
+  entity    String
+  entityId  String?
+  before    Json?
+  after     Json?
+  ipAddress String?
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@index([entity])
+  @@map("audit_logs")
+}
+
+model Review {
+  id        String   @id @default(uuid())
+  userId    String   @unique
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  rating    Int
+  comment   String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("reviews")
+}
+
+model UserToken {
+  id        String    @id @default(uuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type      TokenType
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("user_tokens")
+}
